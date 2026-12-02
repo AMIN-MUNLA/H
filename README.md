@@ -1,53 +1,135 @@
 # MergeShield
 
-**An experimental tool for detecting semantic integration risks in concurrent software development.**
+**Detect integration risks before a clean Git merge becomes a broken build.**
 
-![Status](https://img.shields.io/badge/status-early%20development-blue?style=flat-square) ![Language](https://img.shields.io/badge/planned%20language-Python-3776AB?style=flat-square&logo=python&logoColor=white)
+![Stage](https://img.shields.io/badge/stage-design%20%26%20prototyping-2563EB?style=flat-square)
+![Target](https://img.shields.io/badge/target-Python-3776AB?style=flat-square&logo=python&logoColor=white)
 
-## Motivation
+MergeShield is an independent student engineering project investigating semantic conflicts in concurrent software development. The aim is to build a small, explainable analysis tool that works alongside Git and existing test pipelines rather than replacing them.
 
-Git can merge changes without textual conflicts even when their combined behaviour breaks an application. MergeShield explores how static analysis and regression testing can help identify these integration risks before changes are merged.
+## 1. The problem
 
-## Scope
+Git detects textual conflicts. It does not generally determine whether independently valid changes remain compatible when combined.
 
-The first milestone is a local Python prototype that compares changes from two branches against a common ancestor, identifies potentially interacting code changes, and produces an explainable risk report. A risk flag is not proof of a defect; tests provide additional evidence.
+Consider a shared Python function, `calculate_total(price, quantity)`. One branch renames the `quantity` parameter to `units` and updates existing callers. Another branch introduces a new caller using `quantity=2`. Both branches can pass their own tests. If the changes touch different lines or files, Git may merge them cleanly, yet the combined code can fail at runtime.
 
-## Proposed architecture
+The question I want to investigate is whether inexpensive analysis of branch changes can identify such risks early enough to guide targeted testing.
+
+## 2. Engineering objectives
+
+The initial version should:
+
+- Compare two branches against a common Git ancestor.
+- Identify modified Python functions, signatures and directly referenced symbols.
+- Explain why changes on separate branches may interact.
+- Produce deterministic findings with source locations and reasons.
+- Evaluate findings against controlled merge scenarios and regression tests.
+
+A finding is a warning, not a proof of failure. Likewise, an empty report is not a guarantee of correctness.
+
+## 3. Design decisions
+
+| Decision | Rationale |
+| --- | --- |
+| Python first | Limit language-specific complexity and use the standard-library AST parser. |
+| Local CLI before a web service | Validate the analysis itself before introducing deployment, authentication or UI overhead. |
+| Git as the source of truth | Reuse existing branch history and merge-base semantics. No custom version-control system. |
+| Rule-based analysis first | Establish a reproducible baseline before considering more advanced approaches. |
+| Read-only analysis | Avoid changing branches, the index or the developer's working tree. |
+| Structured output | Make findings suitable for both human review and future CI integration. |
+
+These are initial design choices. Changes will be justified by implementation experience and evaluation results.
+
+## 4. Proposed architecture
 
 ```mermaid
-flowchart LR
-    A[Git branches] --> B[Change extraction]
-    B --> C[Risk analysis]
-    C --> D[Targeted validation]
-    D --> E[Evidence report]
+flowchart TD
+    A["Local repository: base, branch A, branch B"] --> B["Git snapshot and diff adapter"]
+    B --> C["Python AST and symbol change extraction"]
+    C --> D["Cross-branch interaction rules"]
+    D --> E["Risk report: evidence and uncertainty"]
+    E -. "optional validation in isolated environment" .-> F["Regression tests"]
+    F --> G["Evaluation record"]
 ```
 
-## Development roadmap
+The Git adapter should be independent of the analysis rules. The rules should operate on extracted change records, not shell commands. This separation makes the engine easier to test without constructing a repository for every unit test.
 
-- [x] Define problem statement and initial scope.
-- [ ] Create reproducible Git merge scenarios.
-- [ ] Implement branch comparison and change extraction.
-- [ ] Prototype Python AST-based risk analysis.
-- [ ] Add regression and integration tests using pytest.
-- [ ] Benchmark detection accuracy and execution time against a baseline.
-- [ ] Evaluate whether a dashboard is useful.
+The first CLI is intended to accept a repository path and two refs, resolve their common ancestor and emit a human-readable report. A JSON output format is planned once the finding model is stable.
 
-## Planned repository structure
+### Initial analysis rules
+
+| Rule | Example signal |
+| --- | --- |
+| Signature change | A function parameter changes on one branch while another branch adds or modifies a caller. |
+| Symbol removal | A symbol removed on one branch is newly referenced on the other. |
+| Shared dependency change | Both branches modify related symbols or directly dependent code. |
+
+Each rule will report its evidence and known limitations. Dynamic imports, reflection, aliases and runtime-dependent behaviour are not reliably covered by a simple AST-based approach.
+
+## 5. Risk register
+
+| Risk | Mitigation |
+| --- | --- |
+| Incorrect merge base or unusual Git history | Validate refs, detect ambiguous or missing ancestors and fail explicitly when unsupported. |
+| False positives | Keep rules narrow, explain findings and measure precision on labelled scenarios. |
+| Missed conflicts | Include difficult and negative cases; document unsupported language features. |
+| Invalid or unsupported Python syntax | Report analysis coverage and parsing failures instead of silently treating files as safe. |
+| Large repositories | Restrict initial analysis to changed Python files and selected dependencies; measure runtime before expanding scope. |
+| Untrusted code execution | Do not execute repository code during static analysis. Run optional tests only in isolated, explicitly authorized environments with time limits and no exposed credentials. |
+| Working-tree interference | Read committed snapshots without checkout or merge operations. Use disposable fixtures for experiments. |
+| Scope creep | Defer dashboards, databases, distributed agents and additional languages until the core prototype has been evaluated. |
+
+## 6. Evaluation strategy
+
+The evaluation will use small, reproducible Git repositories with a common ancestor and two independently developed branches.
+
+The scenario set should include clean and compatible merges, clean merges that break behaviour, ordinary textual conflicts, and unsupported or ambiguous cases. Expected labels will be recorded independently of the detector output. Regression tests will provide behavioural evidence where appropriate.
+
+The baseline is Git textual-conflict detection. The experimental comparison is Git plus MergeShield's static rules. Test-assisted validation will be reported separately.
+
+Planned measurements:
+
+- True positives, false positives, false negatives and true negatives on supported labelled scenarios.
+- Precision and recall, including sample size and cases where the metric is undefined.
+- Analysis coverage, skipped cases and parsing failures.
+- Execution time under documented hardware and repository conditions.
+
+No performance or detection claims will be made until experiments have actually been run. A small fixture set is useful for development but cannot establish general effectiveness.
+
+## 7. Repository layout
+
+The following is the intended structure. Directories will be introduced when they contain useful implementation or documentation.
 
 ```text
-src/mergeshield/   # analysis engine
-tests/             # automated tests
-experiments/       # reproducible merge scenarios
-benchmarks/        # evaluation scripts and results
-docs/              # architecture and engineering decisions
+mergeshield/
+  src/mergeshield/
+    git/          # committed snapshots and branch comparison
+    analysis/     # AST extraction and interaction rules
+    reporting/    # finding model and output
+    cli.py
+  tests/          # unit and integration tests
+  experiments/    # reproducible Git scenarios
+  benchmarks/     # measurement scripts and results
+  docs/           # design decisions and limitations
+  README.md
+  pyproject.toml
 ```
 
-## Evaluation plan
+## 8. Development roadmap
 
-Use controlled scenarios with known expected outcomes. Compare risk flags against observed test failures and scenario labels; report false positives, false negatives, and runtime. Record limitations and avoid claiming that static analysis guarantees correctness.
+- [x] Define the problem, initial scope and architectural direction.
+- [ ] Build a reproducible merge scenario with an observable regression.
+- [ ] Implement Git ref validation and common-ancestor comparison.
+- [ ] Extract Python symbol and signature changes from committed snapshots.
+- [ ] Implement and test the first cross-branch interaction rule.
+- [ ] Add CLI reporting and integration tests.
+- [ ] Evaluate against the scenario set and publish actual results.
+- [ ] Review whether CI integration or a dashboard is justified.
 
-## Project status
+The first useful release should reproduce a clean textual merge that introduces a behavioural regression and demonstrate whether the prototype can flag the interaction. It should also handle at least one compatible merge without raising the same warning.
 
-Early development. This repository currently documents the design; the implementation and evaluation results are not yet available.
+## Current status
 
-Independent student engineering project. Not affiliated with or endorsed by Ericsson.
+**Design and planning.** Implementation, automated tests and benchmarks are not yet available. This README records the initial engineering plan rather than completed functionality.
+
+Independent student project exploring software integration and reliability. Not an official Ericsson project.
